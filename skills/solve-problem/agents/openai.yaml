@@ -1,0 +1,4 @@
+interface:
+  display_name: "Solve Problem"
+  short_description: "Compare design options before implementation"
+  default_prompt: "Use $solve-problem to have subagents design alternatives, recommend the best fit, and ask me to choose before implementation."
