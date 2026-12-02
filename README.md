@@ -8,6 +8,7 @@ Agent Skills for taking a software request through implementation, verification,
 | Skill | Use it for |
 | --- | --- |
 | `idea-to-ticket` | Optional research and a ticket draft for an unticketed idea; publish only when authorized. |
+| [`solve-problem`](skills/solve-problem/SKILL.md) | Compare designs from independent subagents, get the orchestrator's recommendation, and choose an approach before implementation. |
 | `end-to-end-development` | Orchestrator-first development with bounded workers across repositories, through verified changes and open task PRs watched until mergeable by default. |
 
 ## See it in action
@@ -65,16 +66,16 @@ List available skills:
 npx skills add qepo17/skills --list
 ```
 
-Install the development skill globally for Codex:
+Install the development and design skills together for Codex:
 
 ```bash
-npx skills add qepo17/skills --global --agent codex --skill end-to-end-development --yes
+npx skills add qepo17/skills --global --agent codex --skill end-to-end-development solve-problem --yes
 ```
 
 Update installed skills:
 
 ```bash
-npx skills update --global end-to-end-development idea-to-ticket
+npx skills update --global end-to-end-development idea-to-ticket solve-problem
 ```
 
 ## Requirements
