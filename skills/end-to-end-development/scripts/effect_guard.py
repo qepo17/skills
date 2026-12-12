@@ -14,13 +14,15 @@ import os
 import re
 import sqlite3
 import tempfile
+import time
 from collections.abc import Callable, Mapping
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import delivery_tools
+import ui_evidence
 
 if os.name == "nt":
     import msvcrt
@@ -46,6 +48,7 @@ DELIVERY_FIELDS = {
     "commit_message",
     "expected_fingerprint",
     "git_write_timeout_seconds",
+    "local_validation_status",
     "local_validation_summary",
     "pr_body",
     "pr_lifecycle",
@@ -53,6 +56,7 @@ DELIVERY_FIELDS = {
     "remote",
     "repository",
     "task_files",
+    "ui_evidence",
     "worktree",
 }
 
@@ -146,9 +150,46 @@ class EffectGuard:
                 completed_at TEXT NOT NULL,
                 payload TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS ui_starts (
+                worktree TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, started_ns INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS ui_manifests (
+                digest TEXT PRIMARY KEY, payload TEXT NOT NULL, video_hash TEXT NOT NULL, fingerprint TEXT NOT NULL
+            );
             """
         )
         return connection
+
+    def _capture_ui(self, args: argparse.Namespace) -> str:
+        root = args.worktree.resolve()
+        if self.journal.is_relative_to(root):
+            raise EffectGuardError("Keep the UI journal outside the worktree.")
+        fingerprint = delivery_tools.content_fingerprint(root)
+        with closing(self._connect()) as db, db:
+            if args.command == "begin-ui":
+                db.execute("INSERT OR REPLACE INTO ui_starts VALUES (?, ?, ?)", (str(root), fingerprint, time.time_ns()))
+                return fingerprint
+            start = db.execute("SELECT * FROM ui_starts WHERE worktree = ?", (str(root),)).fetchone()
+            if not start or start["fingerprint"] != fingerprint:
+                raise EffectGuardError("Run begin-ui and recapture on the current revision before sealing.")
+            started = start["started_ns"]
+            screenshots = [ui_evidence.decode(path, started, video=False) for path in args.screenshot]
+            video = ui_evidence.decode(args.video, started, video=True)
+            if delivery_tools.content_fingerprint(root) != fingerprint:
+                raise EffectGuardError("Source changed while sealing. Restart verification with begin-ui.")
+            manifest = {"worktree": str(root), "fingerprint": fingerprint, "started_ns": started,
+                        "screenshots": screenshots, "video": video}
+            digest = _digest(b"ui-manifest-v1\0", manifest)
+            db.execute("BEGIN IMMEDIATE")
+            hashes = {shot["sha256"] for shot in screenshots}
+            for row in db.execute("SELECT video_hash, payload FROM ui_manifests WHERE fingerprint != ?", (fingerprint,)):
+                if row["video_hash"] == video["sha256"]:
+                    raise EffectGuardError("This recording belongs to another revision. Record the current flow again.")
+                if any(shot["sha256"] in hashes for shot in json.loads(row["payload"])["screenshots"]):
+                    raise EffectGuardError("A screenshot matches another revision. Recapture the current state with visible context.")
+            db.execute("INSERT OR IGNORE INTO ui_manifests VALUES (?, ?, ?, ?)",
+                       (digest, _bounded_json(manifest), video["sha256"], fingerprint))
+            return _canonical_json({"manifest": digest})
 
     def _connect_registry(self) -> sqlite3.Connection:
         self.registry.parent.mkdir(parents=True, exist_ok=True)
@@ -281,8 +322,13 @@ class EffectGuard:
             {"proposal_digest": proposal_digest, "actor": actor, "text": text},
         )
 
-    def _delivery_spec(self, effect_id: str, delivery: Mapping[str, Any]) -> dict[str, Any]:
+    def _delivery_spec(self, effect_id: str, delivery: Mapping[str, Any], connection: sqlite3.Connection) -> dict[str, Any]:
         spec = dict(delivery)
+        match spec.get("ui_evidence"):
+            case {"manifest": str(digest)}:
+                row = connection.execute("SELECT payload FROM ui_manifests WHERE digest = ?", (digest,)).fetchone()
+                if row and hashlib.sha256(b"ui-manifest-v1\0" + row["payload"].encode()).hexdigest() == digest:
+                    spec["ui_manifest"] = json.loads(row["payload"])
         effect_root = self.journal.parent / "effects"
         spec["log_dir"] = str(effect_root / effect_id / "logs")
         spec["run_id"] = effect_id
@@ -435,7 +481,7 @@ class EffectGuard:
             registry.commit()
 
             try:
-                delivery = self.delivery_factory(self._delivery_spec(effect_id, normalised["delivery"]))
+                delivery = self.delivery_factory(self._delivery_spec(effect_id, normalised["delivery"], connection))
                 result = delivery.run()
             except Exception as error:
                 result = {
@@ -590,6 +636,14 @@ def main() -> int:
     fingerprint = subparsers.add_parser("fingerprint", help="print the current Git content fingerprint")
     fingerprint.add_argument("worktree", type=Path)
 
+    begin = subparsers.add_parser("begin-ui", help="record the pre-capture fingerprint and start time")
+    seal = subparsers.add_parser("seal-ui", help="decode fresh captures and print the ui_evidence object")
+    for command in (begin, seal):
+        command.add_argument("worktree", type=Path)
+        command.add_argument("--journal", required=True, type=Path)
+    seal.add_argument("--screenshot", required=True, type=Path, action="append")
+    seal.add_argument("--video", required=True, type=Path)
+
     ensure = subparsers.add_parser("ensure", help="ensure and durably observe an external effect")
     ensure.add_argument("--journal", required=True, type=Path)
     ensure.add_argument("--input", required=True, type=Path)
@@ -607,6 +661,12 @@ def main() -> int:
         return 0
 
     guard = EffectGuard(args.journal)
+    if args.command in {"begin-ui", "seal-ui"}:
+        try:
+            print(guard._capture_ui(args))
+        except (ValueError, OSError, sqlite3.Error, delivery_tools.DeliveryError) as error:
+            parser.error(str(error))
+        return 0
     if args.command == "ensure":
         outcome = guard.ensure(
             _load_object(args.input),

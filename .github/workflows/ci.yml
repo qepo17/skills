@@ -32,5 +32,11 @@ jobs:
           version: "0.7.10"
           enable-cache: true
 
+      - name: Provide FFmpeg for UI evidence tests
+        run: |
+          uv pip install --no-deps --only-binary :all: --target "$RUNNER_TEMP/media" imageio-ffmpeg==0.6.0
+          ln -s "$RUNNER_TEMP"/media/imageio_ffmpeg/binaries/ffmpeg-linux-* "$RUNNER_TEMP/media/ffmpeg"
+          echo "$RUNNER_TEMP/media" >> "$GITHUB_PATH"
+
       - name: Run repository checks
         run: ./scripts/check.sh
