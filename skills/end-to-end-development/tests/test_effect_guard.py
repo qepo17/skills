@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import sqlite3
 import subprocess
 import sys
@@ -77,6 +78,9 @@ class EffectGuardTests(unittest.TestCase):
                 "branch": branch,
                 "task_files": ["src/change.py", "tests/test_change.py"],
                 "expected_fingerprint": fingerprint,
+                "local_validation_status": "passed",
+                "local_validation_summary": "Archive filter returned only archived items; unit tests passed.",
+                "ui_evidence": {"non_ui_reason": "Only changes the CLI archive filter."},
                 "commit_message": "Implement change",
                 "pr_title": "Implement change",
                 "pr_body": "Implements and verifies the requested behavior.",
@@ -128,6 +132,9 @@ class EffectGuardTests(unittest.TestCase):
                 "branch": "feat/test",
                 "task_files": ["feature.txt"],
                 "expected_fingerprint": delivery_tools.content_fingerprint(repository),
+                "local_validation_status": "passed",
+                "local_validation_summary": "Read feature.txt: implemented.",
+                "ui_evidence": {"non_ui_reason": "Only changes feature.txt."},
                 "commit_message": "feat: implement task",
                 "pr_title": "Implement task",
                 "pr_body": "Tested change.",
@@ -135,6 +142,161 @@ class EffectGuardTests(unittest.TestCase):
             },
         }
         return repository, git, forge, guard, effect
+
+    def capture(self, repository, *args, success=True):
+        result = subprocess.run([sys.executable, str(SCRIPTS / "effect_guard.py"), *args,
+                                 "--journal", str(self.journal), str(repository)], capture_output=True, text=True)
+        if success:
+            self.assertEqual(0, result.returncode, result.stderr)
+            return result.stdout.strip()
+        self.assertNotEqual(0, result.returncode)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_non_ui_requires_a_reason_and_checks_actual_changes(self):
+        repository, git, forge, guard, effect = self.real_delivery("non-ui")
+        delivery = effect["delivery"]
+        for invalid in (False, None, 0, {}, {"non_ui_reason": "  "}, {"non_ui_reason": True}):
+            delivery["ui_evidence"] = invalid
+            self.assertEqual("ui-evidence-required", guard.ensure(effect)["reason_code"])
+        delivery["ui_evidence"] = {"non_ui_reason": "Only changes the CLI."}
+        for path in ("index.html", "app.CSS", "Panel.tsx", "components/card.js", "Page.vue"):
+            with self.subTest(path=path):
+                file = repository / path
+                file.parent.mkdir(exist_ok=True)
+                file.write_text("changed\n")
+                delivery.update(task_files=["feature.txt", path], expected_fingerprint=delivery_tools.content_fingerprint(repository))
+                self.assertEqual("ui-evidence-required", guard.ensure(effect)["reason_code"])
+                file.unlink()
+        self.assertEqual(delivery["baseline"], git("rev-parse", "HEAD"))
+        self.assertIsNone(forge.pr)
+
+    def test_follow_up_cannot_hide_ui_by_advancing_the_baseline(self):
+        repository, git, forge, guard, effect = self.real_delivery("narrow-baseline")
+        (repository / "index.html").write_text("<p>Orders</p>")
+        git("add", "index.html")
+        git("commit", "-qm", "Add orders screen")
+        ui_head = git("rev-parse", "HEAD")
+        git("push", "-q", str(forge.remote), "feat/test")
+        delivery = effect["delivery"]
+        delivery.update(baseline=ui_head, expected_fingerprint=delivery_tools.content_fingerprint(repository))
+        delivery["task_files"].append("index.html")
+        self.assertEqual("baseline-mismatch", guard.ensure(effect)["reason_code"])
+        delivery["baseline"] = git("rev-parse", "main")
+        self.assertEqual("ui-evidence-required", guard.ensure(effect)["reason_code"])
+        self.assertEqual(ui_head, git("rev-parse", "HEAD"))
+        self.assertEqual(ui_head, git("ls-remote", str(forge.remote), "refs/heads/feat/test").split()[0])
+        self.assertIsNone(forge.pr)
+
+    def test_follow_up_cannot_switch_the_existing_pr_base_before_push(self):
+        repository, git, forge, guard, effect = self.real_delivery("changed-base")
+        self.assertEqual("complete", guard.ensure(effect)["status"])
+        head = git("rev-parse", "HEAD")
+        git("push", "-q", str(forge.remote), "HEAD:refs/heads/other")
+        (repository / "feature.txt").write_text("follow-up\n")
+        effect["delivery"].update(base_branch="other", baseline=head,
+                                  expected_fingerprint=delivery_tools.content_fingerprint(repository))
+        self.assertEqual("unexpected-pr-identity", guard.ensure(effect)["reason_code"])
+        self.assertEqual(head, git("rev-parse", "HEAD"))
+        self.assertEqual(head, git("ls-remote", str(forge.remote), "refs/heads/feat/test").split()[0])
+
+    def test_ui_delivery_requires_screenshots_and_video_for_each_revision(self):
+        repository, git, forge, guard, effect = self.real_delivery("ui")
+        delivery = effect["delivery"]
+        (repository / "index.html").write_text("<p>Orders</p>")
+        delivery["task_files"].append("index.html")
+        delivery["expected_fingerprint"] = delivery_tools.content_fingerprint(repository)
+        del delivery["ui_evidence"]
+        self.assertEqual("ui-evidence-required", guard.ensure(effect)["reason_code"])
+
+        screenshot = self.root / "orders.png"
+        video = self.root / "search.mp4"
+        seal = ["seal-ui", "--screenshot", str(screenshot), "--video", str(video)]
+        self.assertEqual(delivery["expected_fingerprint"], self.capture(repository, "begin-ui"))
+        ffmpeg = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=5"]
+        subprocess.run([*ffmpeg, "-frames:v", "1", "-threads", "1", str(screenshot)], check=True)
+        for invalid in (b"", screenshot.read_bytes(), b"\x00\x00\x00\x20ftypisom\x00\x00\x02\x00"):
+            video.write_bytes(invalid)
+            self.capture(repository, *seal, success=False)
+        subprocess.run([*ffmpeg, "-frames:v", "1", "-c:v", "mpeg4", str(video)], check=True)
+        self.capture(repository, *seal, success=False)
+        subprocess.run([*ffmpeg, "-frames:v", "5", "-c:v", "mpeg4", str(video)], check=True)
+        image = screenshot.read_bytes()
+        screenshot.write_bytes(image[:16])
+        self.capture(repository, *seal, success=False)
+        screenshot.write_bytes(image)
+        evidence = json.loads(self.capture(repository, *seal))
+        for invalid in ({"manifest": "a" * 64}, evidence | {"non_ui_reason": "CLI"},
+                        {"fingerprint": delivery["expected_fingerprint"], "screenshots": [str(screenshot)], "video": str(video)}):
+            delivery["ui_evidence"] = invalid
+            self.assertEqual("ui-evidence-required", guard.ensure(effect)["reason_code"])
+        delivery["ui_evidence"] = evidence
+        screenshot.unlink()
+        self.assertEqual("ui-evidence-required", guard.ensure(effect)["reason_code"])
+        screenshot.write_bytes(image + b"changed")
+        self.assertEqual("ui-evidence-required", guard.ensure(effect)["reason_code"])
+        screenshot.write_bytes(image)
+
+        self.assertEqual(delivery["baseline"], git("rev-parse", "HEAD"))
+        self.assertEqual("", git("ls-remote", str(forge.remote), "refs/heads/feat/test"))
+        self.assertIsNone(forge.pr)
+        published = guard.ensure(effect)
+        self.assertEqual("complete", published["status"], published)
+        self.assertNotIn(str(self.root), forge.pr["body"])
+        self.assertEqual(published, guard.ensure(effect))
+
+        (repository / "feature.txt").write_text("review fix\n")
+        delivery["expected_fingerprint"] = delivery_tools.content_fingerprint(repository)
+        self.assertEqual("ui-evidence-required", guard.ensure(effect)["reason_code"])
+        self.capture(repository, *seal, success=False)
+        self.capture(repository, "begin-ui")
+        self.capture(repository, *seal, success=False)
+        screenshot.touch()
+        video.touch()
+        self.capture(repository, *seal, success=False)
+        fresh = self.root / "fresh.png"
+        subprocess.run([*ffmpeg, "-vf", "hflip", "-frames:v", "1", "-threads", "1", str(fresh)], check=True)
+        new_seal = ["seal-ui", "--screenshot", str(fresh), "--video", str(video)]
+        self.capture(repository, *new_seal, success=False)
+        subprocess.run([*ffmpeg, "-frames:v", "8", "-c:v", "mpeg4", str(video)], check=True)
+        self.capture(repository, *seal, success=False)
+        self.capture(repository, *new_seal, "--screenshot", str(screenshot), success=False)
+        delivery["ui_evidence"] = {"non_ui_reason": "Just the review fix."}
+        self.assertEqual("ui-evidence-required", guard.ensure(effect)["reason_code"])
+        self.assertEqual(published["receipt"]["head_sha"], git("ls-remote", str(forge.remote), "refs/heads/feat/test").split()[0])
+        delivery["ui_evidence"] = json.loads(self.capture(repository, *new_seal))
+        self.assertEqual("complete", guard.ensure(effect)["status"])
+        self.assertEqual(1, forge.create_count)
+
+    def test_publication_requires_passing_evidence_for_the_current_content(self):
+        repository, git, forge, guard, effect = self.real_delivery("pre-push")
+        proposal = copy.deepcopy(effect)
+        delivery = proposal["delivery"]
+        del delivery["local_validation_status"], delivery["local_validation_summary"]
+        for evidence in (
+            {},
+            {"local_validation_status": "failed", "local_validation_summary": "Tests failed"},
+            {"local_validation_status": "inconclusive", "local_validation_summary": "No service"},
+            {"local_validation_status": "passed", "local_validation_summary": "  "},
+            {"local_validation_status": "passed"},
+            {"local_validation_summary": "Tests ran"},
+        ):
+            with self.subTest(evidence=evidence):
+                result = guard.ensure(proposal | {"delivery": delivery | evidence})
+                self.assertEqual("stopped", result["status"])
+                self.assertEqual("local-verification-required", result["reason_code"])
+
+        (repository / "feature.txt").write_text("revised\n")
+        self.assertEqual("validated-content-changed", guard.ensure(effect)["reason_code"])
+        self.assertEqual(effect["delivery"]["baseline"], git("rev-parse", "HEAD"))
+        self.assertEqual("?? feature.txt", git("status", "--porcelain"))
+        self.assertEqual("", git("ls-remote", str(forge.remote), "refs/heads/feat/test"))
+        self.assertIsNone(forge.pr)
+
+        self.assertEqual("revised\n", (repository / "feature.txt").read_text())
+        effect["delivery"]["expected_fingerprint"] = delivery_tools.content_fingerprint(repository)
+        effect["delivery"]["local_validation_summary"] = "Read feature.txt: revised."
+        self.assertEqual("complete", guard.ensure(effect)["status"])
+        self.assertEqual(git("rev-parse", "HEAD"), git("ls-remote", str(forge.remote), "refs/heads/feat/test").split()[0])
 
     def test_completed_effect_is_returned_without_repeating_the_adapter(self):
         factory = DeliveryFactory([delivery_result(pr_url="https://github.com/example/api/pull/1")])
@@ -339,6 +501,9 @@ class EffectGuardTests(unittest.TestCase):
                 "branch": "feat/test",
                 "task_files": ["feature.txt"],
                 "expected_fingerprint": delivery_tools.content_fingerprint(repository),
+                "local_validation_status": "passed",
+                "local_validation_summary": "Read feature.txt: implemented.",
+                "ui_evidence": {"non_ui_reason": "Only changes feature.txt."},
                 "commit_message": "feat: implement task",
                 "pr_title": "Implement task",
                 "pr_body": "Tested change.",
@@ -407,6 +572,9 @@ class EffectGuardTests(unittest.TestCase):
                 "branch": "feat/test",
                 "task_files": ["feature.txt"],
                 "expected_fingerprint": delivery_tools.content_fingerprint(repository),
+                "local_validation_status": "passed",
+                "local_validation_summary": "Read feature.txt: implemented.",
+                "ui_evidence": {"non_ui_reason": "Only changes feature.txt."},
                 "commit_message": "feat: implement task",
                 "pr_title": "Implement task",
                 "pr_body": "Tested change.",
@@ -580,6 +748,12 @@ class EffectGuardTests(unittest.TestCase):
         fix["delivery"]["task_files"].append("regression.txt")
         fix["delivery"]["expected_fingerprint"] = delivery_tools.content_fingerprint(repository)
         fix["delivery"]["commit_message"] = "fix: repair the failing check"
+        fix["delivery"]["local_validation_status"] = "failed"
+        fix["delivery"]["local_validation_summary"] = "Regression still fails."
+        self.assertEqual("local-verification-required", guard.ensure(fix)["reason_code"])
+        self.assertEqual(red["receipt"]["head_sha"], git("ls-remote", str(forge.remote), "refs/heads/feat/test").split()[0])
+        fix["delivery"]["local_validation_status"] = "passed"
+        fix["delivery"]["local_validation_summary"] = "Read feature.txt: implemented and fixed."
         fixed = guard.ensure(fix)
 
         self.assertEqual("effect-outcome-indeterminate", red["reason_code"])
@@ -597,6 +771,7 @@ class EffectGuardTests(unittest.TestCase):
         (repository / "README.md").write_text("base moved on\n")
         git("commit", "-qam", "advance base")
         base = git("rev-parse", "HEAD")
+        git("push", "-q", str(forge.remote), "main")
         git("switch", "-q", "feat/test")
         git("merge", "-q", "--no-edit", "main")
         stale = copy.deepcopy(effect)
@@ -609,7 +784,7 @@ class EffectGuardTests(unittest.TestCase):
         updated = guard.ensure(merged)
 
         self.assertEqual("complete", published["status"], published)
-        self.assertEqual("unrelated-changes-present", refused["reason_code"])
+        self.assertEqual("baseline-mismatch", refused["reason_code"])
         self.assertEqual("complete", updated["status"], updated)
         self.assertEqual(1, forge.create_count)
         self.assertEqual(base, git("rev-parse", "HEAD^2"))

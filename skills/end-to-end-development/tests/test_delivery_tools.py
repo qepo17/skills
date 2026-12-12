@@ -132,6 +132,7 @@ class DeliveryTests(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.git("config", "user.name", "Tests")
         self.git("config", "user.email", "tests@example.test")
+        self.git("config", "core.hooksPath", ".git/hooks")
         (self.repo / "README.md").write_text("baseline\n")
         self.git("add", "README.md")
         self.git("commit", "-qm", "initial")
@@ -146,6 +147,8 @@ class DeliveryTests(unittest.TestCase):
         self.spec = {"repository": "github.com/example/task", "worktree": str(self.repo),
                      "baseline": baseline, "base_branch": "main", "branch": "feat/test",
                      "task_files": ["feature.txt"], "expected_fingerprint": delivery_tools.content_fingerprint(self.repo),
+                     "local_validation_status": "passed", "local_validation_summary": "Read feature.txt: implemented.",
+                     "ui_evidence": {"non_ui_reason": "Only changes feature.txt."},
                      "commit_message": "feat: implement task", "pr_title": "Implement task", "pr_body": "Tested change.",
                      "log_dir": str(self.root / "logs"), "check_timeout_seconds": 0}
 

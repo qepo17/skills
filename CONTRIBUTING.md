@@ -11,6 +11,8 @@
 
 ## Validation
 
+Install `ffmpeg` on PATH for the UI evidence tests. CI pins the binary provider in `.github/workflows/ci.yml`.
+
 Before opening a pull request, run:
 
 ```bash
@@ -31,9 +33,11 @@ No-change requests require evidence, not empty PRs; explicit opt-outs require ac
 
 Keep one active source writer per repository across all worktrees, including the orchestrator. Settle and release ownership before taking over integration or repair. Bind checks and independent reviews to stable exact content; related source mutations invalidate that evidence. Workers report consequential unresolved choices, broader scope, missing evidence or ownership conflicts, and do not delegate recursively without explicit parent authorization.
 
-Use compact assignments covering goal/acceptance, repository/worktree/baseline, exact scope and owner, constraints/interfaces/dependencies, evidence/checks, and expected changed files or revisions, actual checks and unresolved issues. Do not add phase routing, workflow profiles, worker packet schemas, model-thought persistence, runtime dependencies, automatic retries or needless artifacts. Keep task records concise and optional, including active worker targets, scopes, ownership, dependencies and pending results; reconcile existing workers before launching duplicates.
+Use compact assignments covering goal/acceptance, repository/worktree/baseline, exact scope and owner, constraints/interfaces/dependencies, evidence/checks, and expected changed files or revisions, actual checks and unresolved issues. Do not add phase routing, workflow profiles, worker packet schemas, model-thought persistence, automatic retries or needless artifacts. Keep task records concise and optional, including active worker targets, scopes, ownership, dependencies and pending results; reconcile existing workers before launching duplicates.
 
-`EffectGuard` is the only durable development module. Its public interface is `ensure` and `inspect`; test external behavior through that interface. Keep GitHub-specific execution and reconciliation inside the delivery adapter. Use temporary Git repositories and fake forge responses for automated tests; real GitHub smoke tests are opt-in against an authorized disposable repository.
+Keep the development skill's Python code standard-library only. Do not add runtime dependencies beyond Git and `gh` for delivery and `ffmpeg` for decoding UI captures. The guard treats likely UI paths as UI even in test fixtures. Deliveries that qualify for the non-UI path must work without FFmpeg.
+
+`EffectGuard` is the only durable development module. Test external effects through `ensure` and `inspect`. Test local verification through the `fingerprint`, `begin-ui` and `seal-ui` CLI commands. Only the latter two write capture records in the task journal. Keep GitHub-specific execution and reconciliation inside the delivery adapter. Use temporary Git repositories and fake forge responses for automated tests; real GitHub smoke tests are opt-in against an authorized disposable repository.
 
 New effect kinds need:
 

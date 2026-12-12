@@ -89,7 +89,15 @@ def github_repository(remote: str) -> str | None:
 
 
 def reference(path: Path) -> dict[str, str]:
-    return {"path": str(path.resolve()), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    with path.open("rb") as stream:
+        return {"path": str(path.resolve()), "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
+
+
+UI_PATH = re.compile(
+    r"\.(?:html?|css|scss|sass|less|jsx|tsx|vue|svelte|astro|xaml|storyboard|xib|qml|razor)$"
+    r"|(?:^|/)(?:components|views|screens|pages|ui|templates|frontend)/.*\.(?:[cm]?[jt]s|swift|kt|dart|py|rb|php|xml|erb|twig|svg)$",
+    re.IGNORECASE,
+)
 
 
 class Delivery:
@@ -171,6 +179,10 @@ class Delivery:
         return {name for name in output.split("\0") if name}
 
     def validate_spec(self) -> None:
+        summary = self.spec.get("local_validation_summary")
+        if self.spec.get("local_validation_status") != "passed" or not isinstance(summary, str) or not summary.strip():
+            raise DeliveryError("Verify the change locally, then supply a passed status and the observed results.",
+                                kind="decision", reason_code="local-verification-required")
         if not isinstance(self.remote, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", self.remote):
             raise DeliveryError("Delivery requires a valid configured remote name.",
                                 kind="decision", reason_code="invalid-remote")
@@ -238,9 +250,10 @@ class Delivery:
         if self.git("branch", "--show-current") != self.spec["branch"]:
             raise DeliveryError("Task branch changed before delivery.",
                                 kind="decision", reason_code="task-branch-changed")
-        if self.command(["git", "merge-base", "--is-ancestor", self.spec["baseline"], "HEAD"], allow_failure=True)[0].returncode:
-            raise DeliveryError("Baseline is not an ancestor of the current head.",
-                                kind="decision", reason_code="baseline-not-ancestor")
+        base = self.remote_head(self.spec["base_branch"])
+        if not base or self.git("merge-base", "--all", base, "HEAD", allow_failure=True) != self.spec["baseline"]:
+            raise DeliveryError("Fetch the remote base and verify the full PR from its unique merge-base with HEAD.",
+                                kind="decision", reason_code="baseline-mismatch")
         dirty = self.names("diff", "--name-only", "--no-renames", "-z", "HEAD", "--") | self.names("ls-files", "--others", "--exclude-standard", "-z")
         staged = self.names("diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD", "--")
         changed = self.names("diff", "--name-only", "--no-renames", "-z", self.spec["baseline"], "--") | dirty | staged
@@ -253,7 +266,34 @@ class Delivery:
         if not changed:
             raise DeliveryError("No task diff exists against the recorded baseline.",
                                 kind="decision", reason_code="task-diff-missing")
+        evidence = self.spec.get("ui_evidence")
+        match evidence:
+            case {"non_ui_reason": str(reason)} if len(evidence) == 1 and reason.strip():
+                suspect = next((name for name in sorted(changed) if UI_PATH.search(name)), None)
+                if suspect:
+                    raise DeliveryError(f"{suspect} looks like UI. Capture screenshots and video before delivery.",
+                                        kind="decision", reason_code="ui-evidence-required")
+            case {"manifest": str()} if len(evidence) == 1:
+                self.verify_ui_files()
+            case _:
+                raise DeliveryError("Supply a sealed UI manifest or explain why the change has no UI impact.",
+                                    kind="decision", reason_code="ui-evidence-required")
         return dirty | staged
+
+    def verify_ui_files(self) -> None:
+        manifest = self.spec.get("ui_manifest")
+        if not manifest or manifest["worktree"] != str(self.worktree) or manifest["fingerprint"] != self.spec["expected_fingerprint"]:
+            raise DeliveryError("Capture and seal UI evidence for this worktree and revision in the same journal.",
+                                kind="decision", reason_code="ui-evidence-required")
+        for item in [*manifest["screenshots"], manifest["video"]]:
+            path = Path(item["path"])
+            try:
+                if path.is_file() and reference(path) == item:
+                    continue
+            except OSError:
+                pass
+            raise DeliveryError(f"Missing or changed UI evidence: {path.name}. Restore the sealed file or recapture.",
+                                kind="decision", reason_code="ui-evidence-required")
 
     def verify_committed_content(self) -> None:
         dirty = self.names("diff", "--name-only", "-z", "HEAD", "--")
@@ -263,12 +303,12 @@ class Delivery:
             raise DeliveryError("Committed/index content differs from validated files, possibly due to a Git hook; nothing further was pushed.",
                                 kind="decision", reason_code="committed-content-changed")
 
-    def remote_head(self) -> str | None:
-        output = self.git("ls-remote", "--refs", self.remote, f"refs/heads/{self.spec['branch']}")
+    def remote_head(self, branch: str) -> str | None:
+        output = self.git("ls-remote", "--refs", self.remote, f"refs/heads/{branch}")
         rows = output.splitlines()
         if not rows:
             return None
-        if len(rows) != 1 or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", rows[0].split()[0]):
+        if len(rows) != 1 or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\trefs/heads/" + re.escape(branch), rows[0]):
             raise DeliveryError("Remote branch identity is indeterminate.", reason_code="indeterminate-remote-head")
         return rows[0].split()[0]
 
@@ -349,7 +389,7 @@ class Delivery:
 
     def managed_section(self, message: str) -> str:
         start, end = self.managed_markers()
-        local = self.spec.get("local_validation_summary", "")
+        local = self.spec["local_validation_summary"]
         content = f"\n## Automated delivery validation\n\n{local}\n\n{message}\n"
         digest = hashlib.sha256(content.encode()).hexdigest()
         return f"{start}\n<!-- managed-content-sha256:{digest} -->{content}{end}"
@@ -392,13 +432,18 @@ class Delivery:
         self.record_pr(value)
         return value
 
-    def ensure_pr(self, *, verify_only: bool = False) -> None:
+    def record_existing_pr(self) -> bool:
         prs, _ = self.gh_json(["pr", "list", "--repo", self.repository, "--head", self.spec["branch"], "--state", "all",
                               "--json", "number,url,body,isDraft,baseRefName,headRefName,state,headRefOid"])
-        if not isinstance(prs, list) or len(prs) > 1:
+        if prs == []:
+            return False
+        if not isinstance(prs, list) or len(prs) != 1 or not isinstance(prs[0], dict):
             raise DeliveryError("Task branch PR identity is ambiguous.", kind="decision", reason_code="ambiguous-pr-identity")
-        if prs:
-            self.record_pr(prs[0])
+        self.record_pr(prs[0])
+        return True
+
+    def ensure_pr(self, *, verify_only: bool = False) -> None:
+        if self.record_existing_pr():
             return
         if verify_only:
             raise DeliveryError("The delivered PR no longer exists; verification cannot recreate it.",
@@ -577,6 +622,9 @@ class Delivery:
             dirty = self.audit()
             if self.draft_lifecycle():
                 self.load_creation_intent()
+            # Pushing updates an open PR even if the proposal names a different base.
+            if not verify_only:
+                self.record_existing_pr()
             if dirty:
                 if verify_only:
                     raise DeliveryError("Verification found uncommitted content; it cannot write Git state.",
@@ -587,12 +635,14 @@ class Delivery:
             head = self.git("rev-parse", "HEAD")
             self.result.update(head_sha=head, commits=[head])
             self.verify_committed_content()
-            if self.remote_head() != head:
+            if self.remote_head(self.spec["branch"]) != head:
                 if verify_only:
                     raise DeliveryError("Pushed head changed; verification cannot push over it.",
                                         kind="dependency", reason_code="pushed-head-mismatch")
+                if "ui_manifest" in self.spec:
+                    self.verify_ui_files()
                 self.git("push", "--set-upstream", self.remote, f"refs/heads/{self.spec['branch']}:refs/heads/{self.spec['branch']}")
-            self.result["pushed_head_sha"] = self.remote_head()
+            self.result["pushed_head_sha"] = self.remote_head(self.spec["branch"])
             if self.result["pushed_head_sha"] != head:
                 raise DeliveryError("Pushed head does not match the validated local head.",
                                     kind="dependency", reason_code="pushed-head-mismatch")
@@ -619,7 +669,7 @@ class Delivery:
                         raise DeliveryError("Required-check policy changed; reconcile fresh check evidence.",
                                             kind="dependency", reason_code="required-policy-changed")
                     self.result["check_policy"] = final_policy
-                    if self.pr_head() != head or self.remote_head() != head or self.git("rev-parse", "HEAD") != head:
+                    if self.pr_head() != head or self.remote_head(self.spec["branch"]) != head or self.git("rev-parse", "HEAD") != head:
                         raise DeliveryError("Final head drift invalidated passing CI evidence.",
                                             kind="dependency", reason_code="pr-head-changed")
                     self.verify_committed_content()

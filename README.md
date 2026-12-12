@@ -34,8 +34,9 @@ The current agent owns understanding, decomposition, consequential decisions, co
 - Keep one active source writer per repository across all worktrees, including the orchestrator. Settle and release ownership before integration or repair. Independent repositories and safe read-only investigations may progress concurrently; dependent changes proceed in dependency order.
 - Use native runtime collaboration or launch facilities with the runtime's configured workers and honor explicit model requirements. Execute directly for tiny reversible tasks, unavailable workers, or genuinely inseparable integration and decisions.
 - Treat multi-repository delivery as independently observable effects rather than a fictional atomic transaction.
-- Run meaningful acceptance and repository-required checks. Bind checks and independent review to stable exact content; content changes invalidate affected evidence.
-- Use independent review for substantive changes and browser verification for UI changes. Report unavailable independent review honestly and preserve repository-required review gates.
+- [Before every push](skills/end-to-end-development/DEVELOPMENT.md#verify-before-every-push), exercise the changed behavior and record the steps and observed results. Failed or inconclusive required checks block publication, including PR watcher fixes. Source changes invalidate affected checks and reviews.
+- [UI changes](skills/end-to-end-development/DEVELOPMENT.md#ui-evidence) require screenshots of each affected state and a short video of the running app, even for static changes. Review both before pushing and share them in the handoff.
+- Use independent review for substantive changes. Report unavailable independent review honestly and preserve repository-required review gates.
 - The orchestrator owns default completion: locally verify, independently review as required, commit task-scoped changes, push to the established appropriate task branch/remote, create or update an open task PR, have it watched until mergeable, and return its URL with its actual merge state. Reuse an existing open task PR. Worker completion, local edits, a commit, a pushed branch, or a created PR alone is not normal completion.
 - Once the PR exists, a fresh bounded PR watcher takes writer ownership of the task branch. It waits for every check; fixes red checks, conflicts and an out-of-date base within task scope by publishing verified revisions; and stops only when the PR is mergeable or genuinely blocked. The orchestrator confirms the PR's actual state before finishing.
 
@@ -45,7 +46,7 @@ No-change requests end with evidence and no empty PR; explicit opt-outs end with
 
 ## Durable external effects
 
-GitHub publication uses the skill's standard-library `EffectGuard`. The guard exposes two operations:
+GitHub publication uses the skill's `EffectGuard`. Its local verification commands (`fingerprint`, `begin-ui`, `seal-ui`) prepare evidence without publishing. It exposes two operations for external effects:
 
 ```text
 ensure(effect, approval?) → outcome
@@ -82,7 +83,7 @@ npx skills update --global end-to-end-development idea-to-ticket solve-problem
 
 Orchestrator-first development uses the repository's normal tools and available native runtime collaboration or worker launch facilities. When workers are unavailable, direct execution remains possible, with any independent review gap reported. Independent review requires an available independent reviewer when the change or repository requires it.
 
-GitHub delivery requires Python 3.11+, Git, and authenticated `gh`. `EffectGuard` otherwise uses only the Python standard library.
+GitHub delivery requires Python 3.11+, Git, and authenticated `gh`. UI verification and repository tests also need `ffmpeg` on PATH to decode captures. The skill uses only the Python standard library.
 
 ## Development
 
