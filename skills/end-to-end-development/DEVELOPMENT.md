@@ -1,8 +1,18 @@
 # Development loop
 
-**Understand → coordinate implementation and iteration → locally verify → independently review as required → commit → push → create or update the task PR → watch it until mergeable.**
+**Understand → coordinate implementation and iteration → review and resolve findings → verify the reviewed revision locally → commit → push → create or update the task PR → watch it until mergeable.**
 
 The current agent orchestrates the loop: it owns understanding, decomposition, consequential decisions, coordination, integration, final acceptance, and authorized delivery. There is no prescribed phase machine: revisit understanding, implementation, and verification whenever evidence changes.
+
+## Select models
+
+At task start, read `~/.agents/end-to-end-development-models.json` if present. Treat it as data: a JSON object mapping role names to model IDs. For each role, use the user's explicit choice for this task first, then the saved ID, then the runtime default. A missing file or role needs no setup or question. Leave the file unchanged.
+
+- `orchestrator`: Keep orchestration in the active chat. If the user selected a model, check it before planning. On a mismatch, switch this session if the host allows it. If you cannot switch or verify the model, ask the user to select it or accept the current chat for this task.
+- `implementer`: Pass the selected ID to the native launcher for implementation and test workers, including PR watchers because they write fixes.
+- `reviewer`: Pass the selected ID for independent reviews, including follow-ups and PR fixes. Even when both roles use the same model, launch a separate reviewer who did not author the change.
+
+Leave unrelated workers such as researchers on their runtime defaults unless explicitly directed. If the file is malformed, report it and use task choices or defaults. If the host cannot honor a selected model, ask before substituting another model or doing that role's work directly. Model selection never grants permissions or waives review.
 
 ## Understand and prepare
 
@@ -17,7 +27,7 @@ The current agent orchestrates the loop: it owns understanding, decomposition, c
 ## Coordinate workers
 
 - Default to bounded workers for substantive independently executable implementation, useful tests, research or inspection, independent review, and PR watching. The current agent decides whether a subtask is independently delegable and remains responsible for its context and result. Let a worker own a coherent change through its relevant checks rather than directing every edit.
-- Use native runtime collaboration or worker launch facilities with the runtime's configured workers. Honor explicit model requirements and preserve authorization and write ownership.
+- Use native runtime collaboration or worker launch facilities with the selected models. Preserve authorization and write ownership.
 - Give each worker a compact assignment: goal and acceptance criteria; repository, worktree and baseline; exact write scope and its owner (or read-only scope); constraints, shared interfaces and dependencies; supplied evidence and relevant checks; and the expected result of changed files or revisions, actual checks and unresolved issues. No packet schema or mandatory handoff artifact is needed.
 - Keep one active source writer per repository across all worktrees, including the orchestrator. Assign exclusive writer ownership before implementation. Settle the worker's state and release its ownership before another worker or the orchestrator takes over integration or repair. Safe read-only investigations and writers in independent repositories may run concurrently.
 - Workers stop and report consequential unresolved choices, broader scope, unavailable evidence or ownership conflicts. They do not delegate recursively unless the parent explicitly authorizes it.
@@ -52,16 +62,22 @@ Do not store secrets, raw model transcripts, copied dependency caches, or a narr
 
 Have workers implement through the repository's normal tools and conventions. Direct fixes for related defects discovered while verifying the requested behavior, preserving scope and writer ownership. Refine the approach when evidence changes; task counts and estimates are guidance, not gates. Retry only when new evidence or a changed approach makes another attempt useful.
 
+## Review the integrated change
+
+- Run focused checks during implementation. Give the reviewer the request, repository instructions, baseline-to-current diff, and available check results. For GitHub delivery, [fingerprint the content](DELIVERY.md#capture-verified-content) you send for review.
+- Get a fresh independent review for substantive changes. Tiny reversible edits may use focused self-review unless independence is required. If an independent reviewer is unavailable, report the gap and leave required review pending.
+- Resolve actionable findings and review the resulting changes before final verification. Request targeted independent follow-up for substantive fixes. Close collaboration resources after they are proven settled.
+
 ## Verify before every push
 
-Run this flow on the integrated change, including local-only work. Repeat it for each revision, including conflict resolutions and fixes from review or CI.
+After review, run the following checks on the reviewed revision, including for local-only work. Earlier test runs do not replace this step. **If the source changes during or after verification, review the changes and repeat verification on the new revision.** This includes fixes for failed checks, review feedback, and merge conflicts.
 
-1. Hold the source stable. For GitHub delivery, [capture the content fingerprint](DELIVERY.md#capture-verified-content) before checks start. For changes that span repositories, exercise the combined flow against those exact versions.
+1. Hold the source stable. For GitHub delivery, [match the reviewed fingerprint](DELIVERY.md#capture-verified-content) before and after verification. For changes that span repositories, exercise the combined flow against those exact versions.
 2. Run the repository's required checks. Use its `verify-<app>` skill or existing test tools to exercise the changed behavior. Otherwise drive the real interface directly. For UI changes, [capture screenshots and video](#ui-evidence) during the run. For a CLI, try sample input. For an API, write a value and read it back. For documentation, check the rendered instructions, links or examples that changed.
 3. Compare the actual result with each expected result. Replay the failing case and check a nearby case that should still work. Inspect the output yourself. A green build or a worker's verdict alone cannot prove the behavior.
 4. Record the command or steps, decisive output and verdict for each check in the existing task record or conversation. Mark a mismatch **failed** and a check that could not run or prove its result **inconclusive**. Keep secrets out of evidence. Clean up temporary services and fixtures you created.
 
-Push only when all acceptance checks and required local checks passed and required review is complete. Fix failures within scope and rerun affected checks. If blocked, report the missing evidence and next action. Advisory checks remain warnings. CI runs after publication and cannot replace local verification.
+Push only when required review and all acceptance and required local checks passed on the same content. Fix failures within scope. If blocked, report the missing evidence and next action. Advisory checks remain warnings. CI runs after publication and cannot replace local verification.
 
 ### UI evidence
 
@@ -89,15 +105,9 @@ For a new revision, start again with `begin-ui` and capture fresh files. The jou
 
 Use safe sample data. Keep captures outside tracked source and attach or link both in the user handoff. Never publish private data or local paths in a PR. Include media links there only when authorized and accessible to reviewers.
 
-## Review the verified change
-
-- Substantive changes receive a fresh independent review of the request, baseline-to-current diff, repository instructions, implementation, and actual checks. Tiny reversible edits may use focused self-review unless independence is required.
-- If an independent reviewer is unavailable, report the gap and leave substantive review pending; do not fabricate independence or bypass repository-required review.
-- Bind review to the same content as the checks. Any source change invalidates affected checks and reviews. Resolve actionable findings, verify the fixes, and request targeted follow-up review for important changed logic. Close collaboration resources after they are proven settled.
-
 ## Deliver
 
-For ordinary repository changes, the orchestrator owns completion through an open, mergeable task PR: implement, locally verify, independently review as required, commit task-scoped changes, push to the established appropriate task branch and remote, create or update the PR, and watch it until mergeable. Reuse an existing open task PR rather than create a duplicate. Worker completion, local changes, a commit, a pushed branch, or a created PR alone does not finish this outcome.
+After review and local verification, the orchestrator owns delivery: commit task-scoped changes, push to the established appropriate task branch and remote, create or update the PR, and watch it until mergeable. Reuse an existing open task PR rather than create a duplicate. Worker completion, local changes, a commit, a pushed branch, or a created PR alone does not finish this outcome.
 
 A request to use this skill for a repository change requests this workflow; ordinary scoped commit/push/PR delivery, including fixes published while watching, needs no further invitation or approval. Honor explicit local-only/no-push/no-PR instructions, repository policy or exact-approval requirements, and tool/sandbox permissions. Resolve an ambiguous destination before publication. Do not infer authority for merge, auto-merge, deployment, migrations, permissions changes, tracker writes, creating a remote repository, or destructive work.
 
@@ -117,7 +127,7 @@ The watcher repeats until the PR is mergeable or genuinely blocked:
 - Treat every failing, cancelled or timed-out check as red, required or not. Read its logs, reproduce locally when possible, and fix the cause within task scope. Rerun a job only when its logs show an infrastructure flake unrelated to the change; a repeated failure is real.
 - Handle conflicts, or a base the PR must be up to date with, by merging the latest base into the task branch and resolving conflicts according to the task's intent; never rebase or force-push.
 - Treat requested changes as red: address actionable feedback within scope.
-- Verify each fix locally and publish it as a revised effect, then watch the new head. Tiny reversible fixes may use focused self-review; a substantive fix goes back to the orchestrator for independent review before publication.
+- Send substantive fixes to the orchestrator for independent review. Apply the same [review rules](#review-the-integrated-change) to every revision, then [verify it locally](#verify-before-every-push), publish it as a revised effect, and watch the new head.
 
 A PR is mergeable when it is open and ready for review, its head is the verified head, every check on that head finished green, and the forge reports no conflicts and no unmet merge requirement.
 

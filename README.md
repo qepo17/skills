@@ -10,6 +10,7 @@ Agent Skills for taking a software request through implementation, verification,
 | `idea-to-ticket` | Optional research and a ticket draft for an unticketed idea; publish only when authorized. |
 | [`solve-problem`](skills/solve-problem/SKILL.md) | Compare designs from independent subagents, get the orchestrator's recommendation, and choose an approach before implementation. |
 | `end-to-end-development` | Orchestrator-first development with bounded workers across repositories, through verified changes and open task PRs watched until mergeable by default. |
+| [`setup-development-models`](skills/setup-development-models/SKILL.md) | Choose or reset models for orchestration, implementation, and independent review. Setup is optional. |
 
 ## See it in action
 
@@ -22,7 +23,7 @@ Start from a workspace root containing UI, backend, and contract repositories. D
 ## Development model
 
 ```text
-Understand → coordinate implementation and iteration → locally verify → review → commit → push → create or update task PR → watch until mergeable
+Understand → implement → review and resolve findings → verify locally → commit → push → create or update task PR → watch until mergeable
 ```
 
 The current agent owns understanding, decomposition, consequential decisions, coordination, integration, final acceptance, and authorized delivery. It defaults to bounded workers for substantive independently executable implementation, useful tests, research or inspection, independent review, and PR watching. There is no workflow engine, prescribed phase graph, worker packet protocol, or automatic retry state machine.
@@ -32,12 +33,12 @@ The current agent owns understanding, decomposition, consequential decisions, co
 - Keep one concise optional task record with active worker targets, scopes, ownership, dependencies and pending results when useful. Reconcile existing workers before launching duplicates.
 - Preserve existing changes and use an isolated worktree when needed.
 - Keep one active source writer per repository across all worktrees, including the orchestrator. Settle and release ownership before integration or repair. Independent repositories and safe read-only investigations may progress concurrently; dependent changes proceed in dependency order.
-- Use native runtime collaboration or launch facilities with the runtime's configured workers and honor explicit model requirements. Execute directly for tiny reversible tasks, unavailable workers, or genuinely inseparable integration and decisions.
+- Use native runtime collaboration or launch facilities and honor [model choices](#choose-models-by-role). Execute directly for tiny reversible tasks, unavailable workers, or genuinely inseparable integration and decisions.
 - Treat multi-repository delivery as independently observable effects rather than a fictional atomic transaction.
-- [Before every push](skills/end-to-end-development/DEVELOPMENT.md#verify-before-every-push), exercise the changed behavior and record the steps and observed results. Failed or inconclusive required checks block publication, including PR watcher fixes. Source changes invalidate affected checks and reviews.
+- Use [independent review](skills/end-to-end-development/DEVELOPMENT.md#review-the-integrated-change) for substantive changes. Report unavailable independent review honestly and preserve repository-required review gates.
+- [After review](skills/end-to-end-development/DEVELOPMENT.md#verify-before-every-push), exercise the changed behavior and record the steps and observed results. If the code changes, review the edits and verify again. Failed or inconclusive required checks block every push, including PR watcher fixes.
 - [UI changes](skills/end-to-end-development/DEVELOPMENT.md#ui-evidence) require screenshots of each affected state and a short video of the running app, even for static changes. Review both before pushing and share them in the handoff.
-- Use independent review for substantive changes. Report unavailable independent review honestly and preserve repository-required review gates.
-- The orchestrator owns default completion: locally verify, independently review as required, commit task-scoped changes, push to the established appropriate task branch/remote, create or update an open task PR, have it watched until mergeable, and return its URL with its actual merge state. Reuse an existing open task PR. Worker completion, local edits, a commit, a pushed branch, or a created PR alone is not normal completion.
+- After review and local verification, the orchestrator commits task-scoped changes, pushes to the established task branch and remote, creates or updates an open task PR, has it watched until mergeable, and returns its URL with its actual merge state. Reuse an existing open task PR. Worker completion, local edits, a commit, a pushed branch, or a created PR alone is not normal completion.
 - Once the PR exists, a fresh bounded PR watcher takes writer ownership of the task branch. It waits for every check; fixes red checks, conflicts and an out-of-date base within task scope by publishing verified revisions; and stops only when the PR is mergeable or genuinely blocked. The orchestrator confirms the PR's actual state before finishing.
 
 Using `end-to-end-development` for a repository change requests the full PR workflow without a separate reminder or invitation. Read its [delivery guidance](skills/end-to-end-development/DELIVERY.md) for normal GitHub PR completion. Honor explicit local-only/no-push/no-PR instructions, repository policy, exact-approval requirements, and tool/sandbox permissions; publication must be task-scoped with an unambiguous destination. This does not authorize merge, auto-merge, deployment, migrations, permissions changes, tracker writes, creating remote repositories, or destructive work.
@@ -76,8 +77,30 @@ npx skills add qepo17/skills --global --agent codex --skill end-to-end-developme
 Update installed skills:
 
 ```bash
-npx skills update --global end-to-end-development idea-to-ticket solve-problem
+npx skills update --global end-to-end-development idea-to-ticket solve-problem setup-development-models
 ```
+
+## Choose models by role
+
+`end-to-end-development` uses your runtime's defaults without setup. To save preferences across projects, install the optional setup skill and invoke `$setup-development-models` in Codex:
+
+```bash
+npx skills add qepo17/skills --global --agent codex --skill setup-development-models --yes
+```
+
+Choose any combination of roles. Setup shows the models your host offers and asks before saving to `~/.agents/end-to-end-development-models.json`. You can also edit this file directly. Replace the example IDs with ones your host supports:
+
+```json
+{
+  "orchestrator": "chat-model-id",
+  "implementer": "coding-model-id",
+  "reviewer": "review-model-id"
+}
+```
+
+The orchestrator runs in your active chat. If your host can't switch it, the skill asks you to select the requested model or continue with the current one. The implementer handles code, tests, and PR fixes. Independent review uses a separate worker, even if you choose the same model for both roles.
+
+A model you request for one task overrides the saved choice for that role. To restore a runtime default, remove the key or rerun setup and choose `runtime default`.
 
 ## Requirements
 

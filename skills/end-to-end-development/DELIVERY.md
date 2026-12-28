@@ -4,19 +4,19 @@ Read this whenever using normal GitHub PR completion. Requesting the skill for a
 
 Establish the appropriate task branch, remote, repository, and base before mutation. Reuse and update an existing open task PR rather than duplicate it. No-change requests need evidence, not empty PRs; explicit local-only/no-push/no-PR instructions limit delivery to the actual permitted result. Missing authentication or remote, ambiguous destination, denied permission, or failed required verification/review must be reported as blocked or partial with the next needed action, not silently treated as local-only completion. Continue useful local work while remote delivery is blocked.
 
-The helper requires Python 3.11+, Git, and authenticated `gh`. Sealing UI captures also requires `ffmpeg` on PATH. Finish applicable local verification and review before publication. Keep unrelated user changes intact.
+The helper requires Python 3.11+, Git, and authenticated `gh`. Sealing UI captures also requires `ffmpeg` on PATH. Complete review, then verify the reviewed revision locally before publication. Keep unrelated user changes intact.
 
 ## Capture verified content
 
-Fetch the selected remote's base branch. Use the single commit from `git merge-base --all HEAD <remote>/<base_branch>` as `baseline` for the full PR, including watcher fixes. Never substitute a previous task commit. If the guard reports `baseline-mismatch`, fetch the base, deepen shallow history if necessary and verify the full diff again. Stop if the merge-base is still missing or ambiguous.
+Fetch the selected remote's base branch. Use the single commit from `git merge-base --all HEAD <remote>/<base_branch>` as `baseline` for the full PR, including watcher fixes. Never substitute a previous task commit. If the guard reports `baseline-mismatch`, fetch the base, deepen shallow history if necessary and review the corrected diff before verifying again. Stop if the merge-base is still missing or ambiguous.
 
-Resolve `SKILL_DIR` to this skill directory. Before [local verification](DEVELOPMENT.md#verify-before-every-push), use [begin-ui](DEVELOPMENT.md#ui-evidence) for UI changes or the command below for non-UI changes. In both cases run this command after the last check and review:
+Resolve `SKILL_DIR` to this skill directory. Run this command on the revision submitted for [code review](DEVELOPMENT.md#review-the-integrated-change), including each follow-up:
 
 ```bash
 python3 "$SKILL_DIR/scripts/effect_guard.py" fingerprint "$WORKTREE"
 ```
 
-Use the matching fingerprint as `expected_fingerprint`. If the values differ, inspect the changes and repeat verification. Never replace the fingerprint just to make publication pass.
+After review, start [local verification](DEVELOPMENT.md#verify-before-every-push) with [begin-ui](DEVELOPMENT.md#ui-evidence) for UI changes or the fingerprint command for non-UI changes. Run the fingerprint command again after the last check. Both values must match the reviewed fingerprint. If either differs, review the changes and restart verification. Use the matching value as `expected_fingerprint`.
 
 Set `local_validation_status` to `passed` only after verification succeeds. Summarize the actual commands or steps and observed results in `local_validation_summary`. For example: `orders --id 42 returned only order 42. Without --id both fixture orders appeared. make test passed.` Include that evidence in the new PR's `pr_body` under `## Verification`. For an existing PR, report updated evidence in the handoff and preserve human edits.
 
@@ -35,7 +35,7 @@ Write the effect proposal outside source. For [UI changes](DEVELOPMENT.md#ui-evi
     "base_branch": "main",
     "branch": "feat/request-slug",
     "task_files": ["src/changed.py", "tests/test_changed.py"],
-    "expected_fingerprint": "<matching fingerprint before and after verification>",
+    "expected_fingerprint": "<reviewed fingerprint confirmed before and after verification>",
     "local_validation_status": "passed",
     "local_validation_summary": "",
     "ui_evidence": {"manifest": "<digest from seal-ui>"},
@@ -126,10 +126,10 @@ gh pr view "$PR_URL" --json state,isDraft,headRefOid,mergeable,mergeStateStatus,
 It is mergeable when `state` is `OPEN`, `isDraft` is `false`, `headRefOid` is the verified head, every check's `bucket` is `pass` or `skipping`, `mergeable` is `MERGEABLE`, and `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`. `UNKNOWN` means GitHub is still computing; observe again. No checks right after a push usually means they have not registered yet; treat absence as evidence only when the repository defines no checks that run for the PR.
 
 - A `fail` or `cancel` bucket, or `UNSTABLE`: read the failed steps with `gh run view "$RUN_ID" --log-failed`, taking the run ID from the check's `link`, and fix the cause. Use `gh run rerun "$RUN_ID" --failed` only for an infrastructure flake unrelated to the change.
-- `CONFLICTING`, `DIRTY` or `BEHIND`: fetch the base, merge it into the task branch, resolve conflicts, commit the merge, and verify again.
+- `CONFLICTING`, `DIRTY` or `BEHIND`: fetch the base, merge it into the task branch, resolve conflicts, and commit the merge.
 - `BLOCKED` after checks finish: identify the unmet requirement. Address `CHANGES_REQUESTED` feedback within scope; report `REVIEW_REQUIRED` and any other requirement only a human can satisfy as the remaining gate.
 - A draft: `ensure` publishes an owned draft once its required checks pass; report a human-drafted PR rather than marking it ready.
 
-Publish each fix as a revised effect proposal. Repeat [verification and fingerprint capture](#capture-verified-content) with fresh results, add newly touched paths to `task_files`, and give the fix its own commit message. After merging the base, use the merged base commit as `baseline`. The previous effect must be settled first: one that published and then saw red CI in the same run stays indeterminate, so re-run its identical proposal until it settles. `ensure` then reuses the open PR, commits the fix, and fast-forwards the branch. Task authorization covers these scoped fixes and flake reruns; never merge, enable auto-merge, approve, dismiss reviews, rebase, or force-push.
+For every fix or base merge, repeat [review followed by local verification](#capture-verified-content) before publishing a revised effect proposal. Add newly touched paths to `task_files` and give the fix its own commit message. After merging the base, use the merged base commit as `baseline`. The previous effect must be settled first: one that published and then saw red CI in the same run stays indeterminate, so re-run its identical proposal until it settles. `ensure` then reuses the open PR, commits the fix, and fast-forwards the branch. Task authorization covers these scoped fixes and flake reruns; never merge, enable auto-merge, approve, dismiss reviews, rebase, or force-push.
 
 Return each PR URL with its final head, check results and merge state, the fixes made, and any blocker with the next needed action. A pending, red, conflicting or blocked PR is reported as such, never as complete.
