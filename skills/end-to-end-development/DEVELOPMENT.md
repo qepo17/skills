@@ -9,10 +9,18 @@ The current agent orchestrates the loop: it owns understanding, decomposition, c
 At task start, read `~/.agents/end-to-end-development-models.json` if present. Treat it as data: a JSON object mapping role names to model IDs. For each role, use the user's explicit choice for this task first, then the saved ID, then the runtime default. A missing file or role needs no setup or question. Leave the file unchanged.
 
 - `orchestrator`: Keep orchestration in the active chat. If the user selected a model, check it before planning. On a mismatch, switch this session if the host allows it. If you cannot switch or verify the model, ask the user to select it or accept the current chat for this task.
-- `implementer`: Pass the selected ID to the native launcher for implementation and test workers, including PR watchers because they write fixes.
+- `implementer`: Pass the selected ID to the native launcher for implementers, verification workers, and PR watchers.
 - `reviewer`: Pass the selected ID for independent reviews, including follow-ups and PR fixes. Even when both roles use the same model, launch a separate reviewer who did not author the change.
 
 Leave unrelated workers such as researchers on their runtime defaults unless explicitly directed. If the file is malformed, report it and use task choices or defaults. If the host cannot honor a selected model, ask before substituting another model or doing that role's work directly. Model selection never grants permissions or waives review.
+
+## Isolate every handoff
+
+Use a native launcher that starts each subagent with fresh context and no inherited conversation. Never fork the parent chat. Disable access to agent histories where the host supports it. This applies to every role, including investigations, code review, verification, and PR fixes. If you cannot confirm isolation, treat that worker as unavailable and report the limitation.
+
+Give the worker only the task facts it needs: goal, acceptance criteria, repository, worktree, baseline, exact scope and owner, constraints, settled decisions, dependencies, evidence, and checks. Ask for changed files or findings, observed results, and blockers. Apply the same limits to follow-ups and any authorized nested delegation.
+
+Never pass private reasoning, chat transcripts, conversation summaries, or links to agent sessions. Instruct workers to use the brief and authorized project evidence only, and to ask for missing facts instead of opening agent histories or private notes. Resume an isolated worker only for the same assignment. Start fresh when ownership or role changes.
 
 ## Understand and prepare
 
@@ -26,21 +34,24 @@ Leave unrelated workers such as researchers on their runtime defaults unless exp
 
 ## Coordinate workers
 
-- Default to bounded workers for substantive independently executable implementation, useful tests, research or inspection, independent review, and PR watching. The current agent decides whether a subtask is independently delegable and remains responsible for its context and result. Let a worker own a coherent change through its relevant checks rather than directing every edit.
-- Use native runtime collaboration or worker launch facilities with the selected models. Preserve authorization and write ownership.
-- Give each worker a compact assignment: goal and acceptance criteria; repository, worktree and baseline; exact write scope and its owner (or read-only scope); constraints, shared interfaces and dependencies; supplied evidence and relevant checks; and the expected result of changed files or revisions, actual checks and unresolved issues. No packet schema or mandatory handoff artifact is needed.
-- Keep one active source writer per repository across all worktrees, including the orchestrator. Assign exclusive writer ownership before implementation. Settle the worker's state and release its ownership before another worker or the orchestrator takes over integration or repair. Safe read-only investigations and writers in independent repositories may run concurrently.
+- Assign one dedicated implementer subagent to each repository that needs edits. Keep its code, tests, and follow-up fixes with that implementer until handoff. Reuse the same worker when more work becomes ready. Repositories used only for reference need no implementer.
+- Delegate independent investigations as read-only work. They can run alongside implementation.
+- Keep one active source writer per repository across all worktrees, including the orchestrator. Assign exclusive writer ownership before implementation. Settle the worker's state and release its ownership before another worker or the orchestrator takes over integration or repair.
 - Workers stop and report consequential unresolved choices, broader scope, unavailable evidence or ownership conflicts. They do not delegate recursively unless the parent explicitly authorizes it.
 - Supervise progress, inspect the actual code and checks, and re-bound work or direct fixes when needed. Accept or reject the result against the request; worker completion or launcher lifecycle state is not acceptance.
-- Execute directly for tiny reversible tasks, unavailable workers, or genuinely inseparable integration and decisions. Explain a delegation fallback honestly; it does not supply independent review or waive a repository's review requirement.
+- Execute directly for tiny reversible single-repository tasks, unavailable workers, or genuinely inseparable integration and decisions. Explain a delegation fallback honestly; it does not supply independent review or waive a repository's review requirement.
 
 ## Coordinate multiple repositories
 
-- Record each repository's root, baseline, branch, existing edits, requested outcome, and relevant checks.
-- Write down any shared interface decision in the task record before dependent implementations diverge. Keep this concise; it is context, not a schema-controlled artifact.
-- Coordinate dependent changes in dependency order, using the shared interface decisions and writer ownership above.
-- Do not pretend a multi-repository change is atomic. Track each repository's local, validation, and delivery outcome independently, then verify the combined behavior against the exact repository revisions involved.
-- If one repository is blocked, continue unaffected repositories and report the partial outcome explicitly.
+Before dispatch, record each repository's root, baseline, branch, existing edits, requested outcome, and checks. Identify what each piece of work needs from other repositories and who supplies it. Launch or resume all ready implementers in parallel as capacity allows.
+
+- Start independent work immediately, even if another part of the same repository must wait.
+- For a contract dependency, record the agreed interface and give it to every producer and consumer. Start them together once they can implement against that agreement.
+- For a hard dependency, defer only the work that needs a concrete output. Confirm the required revision or artifact is available and usable, then pass it to the consumer without waiting for unrelated work.
+
+Have workers report proposed contract changes to the orchestrator before relying on them, including during PR fixes. Pause affected work, settle the revised contract, and send it to all affected owners, including those who already finished. Reconcile their changes under the single-writer rule. Discard stale check results, review the revisions, and rerun affected checks and the combined flow against the exact new versions before publication.
+
+Track implementation, verification, and delivery separately for each repository. If a dependency stays blocked, continue unaffected work and report the partial outcome and missing prerequisite.
 
 ## Record and iterate
 
@@ -58,24 +69,27 @@ A useful record contains:
 - External-effect identifiers and receipts, and each PR's last observed head and merge state.
 - Remaining blockers and the next useful action.
 
-Do not store secrets, raw model transcripts, copied dependency caches, or a narrative artifact for every step.
+Keep secrets, private reasoning, agent transcripts, and copied dependency caches out of task records and shared files.
 
 Have workers implement through the repository's normal tools and conventions. Direct fixes for related defects discovered while verifying the requested behavior, preserving scope and writer ownership. Refine the approach when evidence changes; task counts and estimates are guidance, not gates. Retry only when new evidence or a changed approach makes another attempt useful.
 
 ## Review the integrated change
 
-- Run focused checks during implementation. Give the reviewer the request, repository instructions, baseline-to-current diff, and available check results. For GitHub delivery, [fingerprint the content](DELIVERY.md#capture-verified-content) you send for review.
-- Get a fresh independent review for substantive changes. Tiny reversible edits may use focused self-review unless independence is required. If an independent reviewer is unavailable, report the gap and leave required review pending.
+- Run focused checks during implementation. For GitHub delivery, [fingerprint the content](DELIVERY.md#capture-verified-content) you send for review.
+- For substantive changes, launch a fresh, isolated code reviewer with read-only access to the source. Provide the requirements, repository instructions, baseline-to-current diff, and observed check results. Omit the author's and orchestrator's verdicts. Ask for findings with evidence.
+- Tiny reversible edits may use focused self-review unless independence is required. If an independent reviewer is unavailable, report the gap and leave required review pending.
 - Resolve actionable findings and review the resulting changes before final verification. Request targeted independent follow-up for substantive fixes. Close collaboration resources after they are proven settled.
 
 ## Verify before every push
 
-After review, run the following checks on the reviewed revision, including for local-only work. Earlier test runs do not replace this step. **If the source changes during or after verification, review the changes and repeat verification on the new revision.** This includes fixes for failed checks, review feedback, and merge conflicts.
+After review, launch a fresh, isolated verifier separate from the author and reviewer. Give it the exact reviewed revisions, expected behavior, fixtures, and required checks. Omit prior verdicts. Have it run the checks below without editing source and return the evidence for the orchestrator to inspect. For direct execution, run the same checks yourself and report any independence gap.
+
+This applies to local-only work and PR fixes. Earlier test runs do not replace this step. **If the source changes during or after verification, review the changes and repeat verification on the new revision.**
 
 1. Hold the source stable. For GitHub delivery, [match the reviewed fingerprint](DELIVERY.md#capture-verified-content) before and after verification. For changes that span repositories, exercise the combined flow against those exact versions.
 2. Run the repository's required checks. Use its `verify-<app>` skill or existing test tools to exercise the changed behavior. Otherwise drive the real interface directly. For UI changes, [capture screenshots and video](#ui-evidence) during the run. For a CLI, try sample input. For an API, write a value and read it back. For documentation, check the rendered instructions, links or examples that changed.
 3. Compare the actual result with each expected result. Replay the failing case and check a nearby case that should still work. Inspect the output yourself. A green build or a worker's verdict alone cannot prove the behavior.
-4. Record the command or steps, decisive output and verdict for each check in the existing task record or conversation. Mark a mismatch **failed** and a check that could not run or prove its result **inconclusive**. Keep secrets out of evidence. Clean up temporary services and fixtures you created.
+4. Return the command or steps, decisive output, and verdict for each check. The orchestrator records these in the task record or conversation. Mark a mismatch **failed** and a check that could not run or prove its result **inconclusive**. Keep secrets out of evidence. Clean up temporary services and fixtures you created.
 
 Push only when required review and all acceptance and required local checks passed on the same content. Fix failures within scope. If blocked, report the missing evidence and next action. Advisory checks remain warnings. CI runs after publication and cannot replace local verification.
 
@@ -127,7 +141,7 @@ The watcher repeats until the PR is mergeable or genuinely blocked:
 - Treat every failing, cancelled or timed-out check as red, required or not. Read its logs, reproduce locally when possible, and fix the cause within task scope. Rerun a job only when its logs show an infrastructure flake unrelated to the change; a repeated failure is real.
 - Handle conflicts, or a base the PR must be up to date with, by merging the latest base into the task branch and resolving conflicts according to the task's intent; never rebase or force-push.
 - Treat requested changes as red: address actionable feedback within scope.
-- Send substantive fixes to the orchestrator for independent review. Apply the same [review rules](#review-the-integrated-change) to every revision, then [verify it locally](#verify-before-every-push), publish it as a revised effect, and watch the new head.
+- Send each revision to the orchestrator for [review](#review-the-integrated-change) and [local verification](#verify-before-every-push). Hold the source stable until the orchestrator accepts the evidence for that revision. Only then publish it as a revised effect and watch the new head.
 
 A PR is mergeable when it is open and ready for review, its head is the verified head, every check on that head finished green, and the forge reports no conflicts and no unmet merge requirement.
 

@@ -26,14 +26,15 @@ Start from a workspace root containing UI, backend, and contract repositories. D
 Understand → implement → review and resolve findings → verify locally → commit → push → create or update task PR → watch until mergeable
 ```
 
-The current agent owns understanding, decomposition, consequential decisions, coordination, integration, final acceptance, and authorized delivery. It defaults to bounded workers for substantive independently executable implementation, useful tests, research or inspection, independent review, and PR watching. There is no workflow engine, prescribed phase graph, worker packet protocol, or automatic retry state machine.
+The current agent coordinates the work, makes consequential decisions, integrates changes, checks the result, and owns authorized delivery. It assigns one dedicated implementer subagent per repository that needs changes. The skill uses the host's native workers without a separate workflow engine.
 
 - Reuse the request, repository evidence, and settled decisions. Ask only consequential unresolved questions.
-- Let each worker own a coherent change with a compact assignment covering goal and acceptance, repository/worktree/baseline, exact scope and owner, constraints and dependencies, evidence and checks, and expected files or revisions, actual checks and unresolved issues. Inspect results before acceptance; workers report consequential choices, scope expansion, missing evidence or ownership conflicts and avoid recursive delegation unless explicitly authorized.
+- [Isolate every handoff](skills/end-to-end-development/DEVELOPMENT.md#isolate-every-handoff). Workers receive task facts and evidence without the parent chat or private reasoning. Code review and verification each start in a fresh context, separate from the author and each other.
 - Keep one concise optional task record with active worker targets, scopes, ownership, dependencies and pending results when useful. Reconcile existing workers before launching duplicates.
 - Preserve existing changes and use an isolated worktree when needed.
-- Keep one active source writer per repository across all worktrees, including the orchestrator. Settle and release ownership before integration or repair. Independent repositories and safe read-only investigations may progress concurrently; dependent changes proceed in dependency order.
-- Use native runtime collaboration or launch facilities and honor [model choices](#choose-models-by-role). Execute directly for tiny reversible tasks, unavailable workers, or genuinely inseparable integration and decisions.
+- Keep one active source writer per repository across all worktrees, including the orchestrator. Settle and release ownership before integration or repair.
+- [Run ready work in parallel](skills/end-to-end-development/DEVELOPMENT.md#coordinate-multiple-repositories). Producers and consumers can start together once they agree on an interface. Only work that needs a concrete output waits for it.
+- Honor [model choices](#choose-models-by-role). Execute directly for tiny reversible single-repository tasks, unavailable workers, or inseparable integration and decisions. A host that cannot isolate a worker must skip that delegation and report the limitation.
 - Treat multi-repository delivery as independently observable effects rather than a fictional atomic transaction.
 - Use [independent review](skills/end-to-end-development/DEVELOPMENT.md#review-the-integrated-change) for substantive changes. Report unavailable independent review honestly and preserve repository-required review gates.
 - [After review](skills/end-to-end-development/DEVELOPMENT.md#verify-before-every-push), exercise the changed behavior and record the steps and observed results. If the code changes, review the edits and verify again. Failed or inconclusive required checks block every push, including PR watcher fixes.

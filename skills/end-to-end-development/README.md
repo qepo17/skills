@@ -26,6 +26,8 @@ Add order number and pickup date filters.
 
 The agent inspects the workspace and generates a plan assigning each task to its owning repository. You describe the feature; the request does not need to name the repositories. In this example, the plan assigns filter parameters to the API contract, filtered queries to the backend, and filter controls to the UI.
 
-The animation then shows how the AI coordinates focused workers, implements changes in dependency order, reviews and verifies the result, and watches a PR in each affected repository until it is mergeable. The example uses generic repositories and simulated checks and PRs. Actual PR count depends on which repositories need changes; required human approvals or other blockers are reported.
+The orchestrator assigns one implementer per repository. Once the workers agree on the filter names and date format, the backend and UI can proceed in parallel. If the UI needs a generated client, only the code that uses that client waits for it. If the date format changes, the orchestrator updates all three workers and repeats the combined check after review.
+
+Each worker gets a task brief without the parent chat or private reasoning. Separate workers review the code and verify the filter behavior in fresh contexts. The animation uses simulated checks and PRs. The orchestrator watches each real PR until it is mergeable or reports what blocks it.
 
 Read the [skill instructions](SKILL.md), [development workflow](DEVELOPMENT.md), and [delivery guidance](DELIVERY.md). The [animation source and reproduction instructions](assets/intro/README.md) are included.
